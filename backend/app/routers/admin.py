@@ -71,6 +71,17 @@ def get_stats(db: Session = Depends(get_db)):
         RequestLog.source == "mobile"
     ).order_by(desc(RequestLog.created_at)).first()
 
+    from datetime import timedelta
+    now_utc = datetime.utcnow()
+    active_15m = db.query(func.count(func.distinct(RequestLog.client_ip))).filter(
+        RequestLog.source == "mobile",
+        RequestLog.created_at >= now_utc - timedelta(minutes=15)
+    ).scalar()
+    active_today = db.query(func.count(func.distinct(RequestLog.client_ip))).filter(
+        RequestLog.source == "mobile",
+        RequestLog.created_at >= today_start.astimezone(timezone.utc).replace(tzinfo=None)
+    ).scalar()
+
     next_run = None
     job = scheduler.get_job("nightly_scrape") if scheduler.running else None
     if job and job.next_run_time:
@@ -86,6 +97,8 @@ def get_stats(db: Session = Depends(get_db)):
         "requests_today": requests_today,
         "mobile_requests_today": mobile_requests_today,
         "avg_response_ms": round(avg_response_ms or 0, 1),
+        "active_users_15m": active_15m or 0,
+        "active_users_today": active_today or 0,
         "last_mobile_request": last_mobile.created_at.isoformat() if last_mobile else None,
         "last_mobile_path": last_mobile.path if last_mobile else None,
         "scheduler_running": scheduler.running,
@@ -714,6 +727,7 @@ ADMIN_HTML = r"""<!DOCTYPE html>
       <div class="card-title">Système</div>
       <div style="display:flex;flex-direction:column;gap:12px">
         <div><div style="display:flex;justify-content:space-between;font-size:13px"><span style="color:#94a3b8">Temps réponse moyen</span><span id="s-avg-ms" style="color:#4ade80;font-weight:700">—</span></div></div>
+        <div style="border-top:1px solid #334155;padding-top:12px"><div class="card-title">👥 Utilisateurs actifs</div><div style="display:flex;gap:24px;margin-top:6px"><div><div style="font-size:28px;font-weight:900;color:#4ade80" id="s-active-15m">—</div><div style="font-size:11px;color:#64748b">15 dernières min</div></div><div><div style="font-size:28px;font-weight:900;color:#fff" id="s-active-today">—</div><div style="font-size:11px;color:#64748b">aujourd'hui</div></div></div></div>
         <div style="border-top:1px solid #334155;padding-top:12px"><div class="card-title">Dernier import Open Prices</div><div style="font-size:13px" id="s-last-scrape">—</div></div>
         <div style="border-top:1px solid #334155;padding-top:12px"><div class="card-title">Requêtes aujourd'hui</div><div style="font-size:28px;font-weight:900;color:#fff" id="s-reqs-today">—</div><div style="font-size:11px;color:#64748b">dont <span id="s-ai-today">—</span> appels IA</div></div>
       </div>
@@ -943,6 +957,8 @@ async function loadStats() {
     document.getElementById('s-mobile').textContent=stats.mobile_requests_today;
     document.getElementById('s-mobile-last').textContent=stats.last_mobile_path?'Dernier: '+stats.last_mobile_path:'Aucune requête mobile';
     document.getElementById('s-avg-ms').textContent=stats.avg_response_ms+' ms';
+    document.getElementById('s-active-15m').textContent=stats.active_users_15m;
+    document.getElementById('s-active-today').textContent=stats.active_users_today;
     document.getElementById('s-reqs-today').textContent=stats.requests_today;
     document.getElementById('s-ai-today').textContent=stats.ai_calls_today;
     // Show last Open Prices import status
